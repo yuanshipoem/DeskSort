@@ -77,6 +77,8 @@ pub struct MetricsOut {
     pub auto_arrange: bool,
     pub snap_to_grid: bool,
     pub total: usize,
+    /// 所有图标当前位置的哈希签名：变了就说明桌面被外部改动（刷新重排 / 拖动 / 增删图标）
+    pub pos_sig: String,
 }
 
 #[derive(Serialize)]
@@ -92,6 +94,8 @@ pub struct ScanOut {
     pub total: usize,
     pub can_undo: bool,
     pub undo_snapshot: Option<Vec<SnapItem>>,
+    /// 与 `MetricsOut.pos_sig` 同一套算法的位置签名
+    pub pos_sig: String,
 }
 
 #[derive(Deserialize, Clone)]
@@ -144,6 +148,9 @@ pub struct SavedGrid {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SavedSnapshot {
     pub originally_auto: bool,
+    /// 整理前「将图标与网格对齐」是否开启；旧快照没有这一项，缺省按关处理（保持旧行为：撤销时不恢复吸附）
+    #[serde(default)]
+    pub originally_snap: bool,
     pub items: Vec<SavedItem>,
     /// 旧版本快照没有这一项，缺省时按原始像素位置恢复并夹回工作区
     #[serde(default)]
@@ -515,6 +522,22 @@ pub fn mapped_snapshot_items(snap: &SavedSnapshot, cur: &GridOut, work: &WorkOut
 
 // ── 轻量指标（前端轮询）─────────────────────────────────────────────
 
+/// 位置签名：按图标索引顺序把每个图标的 (x, y) 混进 FNV-1a 64 位哈希。
+/// 前端轮询 `desk_metrics` 时拿它和上次 `scan_desktop` 的签名比对：不一样就说明
+/// 桌面被外部改动（刷新重排 / 拖动 / 增删图标），用来触发自动保持布局与入队。
+unsafe fn positions_sig(d: &Desktop) -> String {
+    let n = d.count().max(0);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for i in 0..n {
+        let p = d.pos(i);
+        for b in p.x.to_le_bytes().iter().chain(p.y.to_le_bytes().iter()) {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    format!("{h:016x}")
+}
+
 pub fn metrics() -> Result<MetricsOut, String> {
     unsafe {
         let d = Desktop::open()?;
@@ -532,6 +555,7 @@ pub fn metrics() -> Result<MetricsOut, String> {
             auto_arrange: (style & LVS_AUTOARRANGE) != 0,
             snap_to_grid: (d.ext_style() & LVS_EX_SNAPTOGRID) != 0,
             total: n as usize,
+            pos_sig: positions_sig(&d),
         })
     }
 }
@@ -628,6 +652,7 @@ pub fn scan() -> Result<ScanOut, String> {
             items,
             can_undo: false,
             undo_snapshot: None,
+            pos_sig: positions_sig(&d),
         })
     }
 }
@@ -640,7 +665,7 @@ fn suspend_snap(ext: u32) -> (u32, bool) {
     (if was { ext & !LVS_EX_SNAPTOGRID } else { ext }, was)
 }
 
-pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String> {
+fn apply_moves_inner(moves: &[MoveIn], record_snapshot: bool) -> Result<(ApplyOut, Option<SavedSnapshot>), String> {
     unsafe {
         let d = Desktop::open()?;
         let n = d.count();
@@ -672,16 +697,32 @@ pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String
         }
         let style = d.style();
         let was_auto = (style & LVS_AUTOARRANGE) != 0;
+        let ext = d.ext_style();
+        let (ext_during, was_snap) = suspend_snap(ext);
 
-        // 开着“自动排列”时无法自由摆放：临时关掉，保持关闭，否则 Windows 会重新排回去
+        // ① 先改 Shell 视图的「持久化」folder flags（和桌面右键菜单「自动排列图标 / 将图标与网格
+        //    对齐」写的是同一份状态，落在 Bags\1\Desktop\FFlags）：只清 ListView 的窗口样式
+        //    （内存位）不够 —— 桌面一刷新（F5 / 右键刷新 / IShellView::Refresh）或资源管理器重启，
+        //    DefView 会按持久标志把自动排列 / 对齐网格重新套回来，把整理好的布局打回原样。
+        //    拿不到 Shell 视图时不阻断，下面照旧清窗口样式兜底。
+        let shell_flags_cleared =
+            crate::shellview::set_desktop_folder_flags(crate::shellview::FWF_ARRANGE_MASK, 0).is_ok();
+
+        // ② ListView 的窗口样式 / 扩展样式同步清一遍（与①一致；①失败时这是唯一手段）
         if was_auto {
             SetWindowLongPtrW(d.hwnd, GWL_STYLE, style & !LVS_AUTOARRANGE);
+        }
+        if was_snap {
+            d.set_ext_style(ext_during);
+        }
+        if was_auto || was_snap || shell_flags_cleared {
+            // 关掉自动排列后 DefView 会按它保存的布局重放一次图标位置，等稳定后再拍快照
             std::thread::sleep(std::time::Duration::from_millis(180));
         }
 
-        // 关掉自动排列后位置会重新吸附，等稳定后再拍快照
         let mut snapshot = SavedSnapshot {
             originally_auto: was_auto,
+            originally_snap: was_snap,
             items: Vec::new(),
             grid: None,
             history_id: None,
@@ -706,18 +747,9 @@ pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String
         let (s_ox, s_oy) = infer_origin(cw, ch, &snap_rel);
         snapshot.grid = Some(as_saved_grid(&grid_from(&work, cw, ch, s_ox, s_oy)));
 
-        // 关掉“对齐到网格”：开着时若目标格仍被别的图标占着，Windows 会把写入的图标
-        // 挤到相邻空格，造成“没摆到预期位置”和桌面上的空洞。更关键的是，Windows 的
-        // 吸附原点与我们按现有图标反推的网格原点可能不同（实测差 (16,3)），一旦写完后
-        // 恢复吸附，所有图标又会被重新吸到 Windows 那套网格上，位置再次对不上预览。
-        // 因此与“自动排列”一致：整理后保持关闭，落下的坐标就是最终坐标。
-        let ext = d.ext_style();
-        let (ext_during, was_snap) = suspend_snap(ext);
-        if was_snap {
-            d.set_ext_style(ext_during);
-            std::thread::sleep(std::time::Duration::from_millis(120));
-        }
-
+        // 对齐到网格同理，整理后保持关闭（Shell 标志与 ListView 扩展样式都已清掉）：
+        // 开着时目标格若还被别的图标占着，Windows 会把写入的图标挤到相邻空格；而且
+        // Windows 的吸附原点与我们按现有图标反推的网格原点可能不同，恢复吸附会把位置二次吸偏。
         for m in moves {
             let lvx = work.left + m.x - origin.x;
             let lvy = work.top + m.y - origin.y;
@@ -739,11 +771,15 @@ pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String
             moved.push(SnapItem { index: m.index, name: m.name.clone(), x: rx, y: ry });
         }
 
-        let snapshot_out: Vec<SnapItem> = snapshot
-            .items
-            .iter()
-            .map(|s| SnapItem { index: s.index, name: s.name.clone(), x: s.x, y: s.y })
-            .collect();
+        let snapshot_out: Vec<SnapItem> = if record_snapshot {
+            snapshot
+                .items
+                .iter()
+                .map(|s| SnapItem { index: s.index, name: s.name.clone(), x: s.x, y: s.y })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let out = ApplyOut {
             applied: moved.len(),
@@ -753,8 +789,20 @@ pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String
             auto_arrange_cleared: was_auto,
             warning: None,
         };
-        Ok((out, snapshot))
+        Ok((out, if record_snapshot { Some(snapshot) } else { None }))
     }
+}
+
+pub fn apply_moves(moves: &[MoveIn]) -> Result<(ApplyOut, SavedSnapshot), String> {
+    let (out, snapshot) = apply_moves_inner(moves, true)?;
+    Ok((out, snapshot.expect("record_snapshot=true 时必定返回快照")))
+}
+
+/// 布局守护用：按给定目标位置重新落位，不写撤销快照、不追加整理记录。
+/// 桌面被刷新重排 / 新增图标后，前端用它自动把桌面排回当前布局（新图标按规则入队）。
+pub fn reapply_moves(moves: &[MoveIn]) -> Result<ApplyOut, String> {
+    let (out, _) = apply_moves_inner(moves, false)?;
+    Ok(out)
 }
 
 // ── 撤销：恢复快照 ───────────────────────────────────────────────────
@@ -782,12 +830,21 @@ pub fn restore(snap: &SavedSnapshot) -> Result<usize, String> {
         }
 
         // 与 apply_moves 对称：还原时目标格同样可能还被别的图标占着，先关掉吸附再写。
-        // 同样不恢复：恢复吸附会按 Windows 的网格原点二次吸附，破坏还原到原位。
+        // 自动排列也要先关（用户可能在整理后手动重新打开过，或持久标志仍未清），
+        // 否则 LVM_SETITEMPOSITION 会被自动排列吞掉；快照记录的原始开关在落位完成后恢复。
+        let style = d.style();
+        let was_auto = (style & LVS_AUTOARRANGE) != 0;
         let ext = d.ext_style();
         let (ext_during, was_snap) = suspend_snap(ext);
+        let _ = crate::shellview::set_desktop_folder_flags(crate::shellview::FWF_ARRANGE_MASK, 0);
+        if was_auto {
+            SetWindowLongPtrW(d.hwnd, GWL_STYLE, style & !LVS_AUTOARRANGE);
+        }
         if was_snap {
             d.set_ext_style(ext_during);
-            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+        if was_auto || was_snap {
+            std::thread::sleep(std::time::Duration::from_millis(180));
         }
 
         let mut restored = 0usize;
@@ -807,12 +864,23 @@ pub fn restore(snap: &SavedSnapshot) -> Result<usize, String> {
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(180));
-        // 有意不恢复 LVS_EX_SNAPTOGRID，理由同 apply_moves。
 
+        // 把 Shell 的持久化 folder flags 恢复成整理前的样子：自动排列 / 对齐网格原本开着就恢复开
+        // （旧快照没有 originally_snap 字段，serde default 为关，与旧版行为一致）。
+        let want_flags = crate::shellview::restore_flags(snap.originally_auto, snap.originally_snap);
+        let _ = crate::shellview::set_desktop_folder_flags(crate::shellview::FWF_ARRANGE_MASK, want_flags);
+
+        // 同步 ListView 样式（Shell 调用失败时兜底）：原本开着自动排列就恢复 LVS_AUTOARRANGE
         if snap.originally_auto {
             let style = d.style();
             SetWindowLongPtrW(d.hwnd, GWL_STYLE, style | LVS_AUTOARRANGE);
             std::thread::sleep(std::time::Duration::from_millis(180));
+        }
+        // 原本开着“对齐到网格”就恢复 LVS_EX_SNAPTOGRID
+        if snap.originally_snap {
+            let ext_now = d.ext_style();
+            d.set_ext_style(ext_now | LVS_EX_SNAPTOGRID);
+            std::thread::sleep(std::time::Duration::from_millis(120));
         }
         Ok(restored)
     }
@@ -923,5 +991,7 @@ mod tests {
         assert_eq!(s.items.len(), 1);
         assert!(s.grid.is_none());
         assert!(s.history_id.is_none());
+        // 旧快照没有 originally_snap：默认按关处理（撤销时保持旧行为，不恢复对齐网格）
+        assert!(!s.originally_snap);
     }
 }

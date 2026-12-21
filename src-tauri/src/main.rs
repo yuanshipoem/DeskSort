@@ -14,6 +14,16 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
 
+    if has("--dump-flags") {
+        match desksort_lib::dump_view_flags() {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if has("--dump-scan") {
         match desksort_lib::dump_scan_json() {
             Ok(json) => println!("{json}"),

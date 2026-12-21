@@ -3,6 +3,7 @@ mod config;
 mod desktop;
 mod history;
 mod icons;
+mod shellview;
 mod win32;
 
 use config::DeskConfig;
@@ -170,6 +171,14 @@ impl Core {
         Ok(out)
     }
 
+    /// 布局守护：按给定目标位置重新落位。不改撤销快照、不追加整理记录（撤销仍回到最初整理前）。
+    fn reapply(&self, moves: &[MoveIn]) -> Result<ApplyOut, String> {
+        if moves.is_empty() {
+            return Err("没有可整理的图标".into());
+        }
+        desktop::reapply_moves(moves)
+    }
+
     fn undo(&self) -> Result<UndoOut, String> {
         let snap = match self.snapshot.lock() {
             Ok(guard) => guard.clone(),
@@ -226,6 +235,12 @@ fn desk_metrics() -> Result<MetricsOut, String> {
 #[tauri::command]
 fn apply_layout(state: State<'_, AppState>, moves: Vec<MoveIn>) -> Result<ApplyOut, String> {
     state.core.apply(&moves)
+}
+
+/// 布局守护：桌面被刷新重排 / 图标增删后，按当前布局自动重新落位（不写快照与时间线）。
+#[tauri::command]
+fn reapply_layout(state: State<'_, AppState>, moves: Vec<MoveIn>) -> Result<ApplyOut, String> {
+    state.core.reapply(&moves)
 }
 
 #[tauri::command]
@@ -332,6 +347,7 @@ pub fn self_test_history() -> Result<String, String> {
     history::clear()?;
     let snap = SavedSnapshot {
         originally_auto: false,
+        originally_snap: false,
         items: vec![desktop::SavedItem { index: 0, name: "示例".into(), x: 0, y: 0 }],
         grid: None,
         history_id: None,
@@ -361,6 +377,18 @@ pub fn self_test_history() -> Result<String, String> {
     );
     let _ = std::fs::remove_dir_all(&dir);
     Ok(report)
+}
+
+/// 命令行诊断：打印桌面 Shell 视图的持久化 folder flags（自动排列 / 对齐网格）。
+/// 0x40200225 表示自动排列、对齐网格都开着；整理 / 撤销后应与桌面右键菜单里的勾选一致。
+pub fn dump_view_flags() -> Result<String, String> {
+    let flags = shellview::desktop_folder_flags()?;
+    Ok(format!(
+        "shell_folder_flags=0x{:08X} auto_arrange={} snap_to_grid={}",
+        flags,
+        flags & shellview::FWF_AUTOARRANGE != 0,
+        flags & shellview::FWF_SNAPTOGRID != 0
+    ))
 }
 
 /// 命令行调试：把当前桌面扫描结果打印成 JSON（不启动窗口）。
@@ -578,7 +606,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState { core: Core::new() })
         .invoke_handler(tauri::generate_handler![
-            scan_desktop, desk_metrics, apply_layout, undo_layout,
+            scan_desktop, desk_metrics, apply_layout, reapply_layout, undo_layout,
             list_history, restore_history, clear_history,
             load_config, save_config, set_window_theme
         ])

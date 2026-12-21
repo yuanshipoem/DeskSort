@@ -651,9 +651,18 @@ button,.canvas,.rule-row,.legend-row{user-select:none}
               <button type="button" data-fit="fill" aria-pressed="false" title="放大到标签清晰好认，可上下滚动">放大</button>
             </span></span>
             <span class="ctl"><span id="zoneLbl">分组框</span><button class="switch" id="zoneSwitch" type="button" role="switch" aria-checked="true" aria-labelledby="zoneLbl" title="显示或隐藏分组色带与标签"><i></i></button></span>
+            <span class="ctl"><span id="dirLbl">排列方向</span><span class="spacing" role="group" aria-labelledby="dirLbl">
+              <button type="button" data-dir="horizontal" aria-pressed="true" title="每组一行横排，各组从上到下叠放">横排</button>
+              <button type="button" data-dir="vertical" aria-pressed="false" title="每组一列竖排，各组左右并排">竖排</button>
+            </span></span>
+            <span class="ctl"><span id="posLbl">排序位置</span><span class="spacing" role="group" aria-labelledby="posLbl">
+              <button type="button" data-pos="left" aria-pressed="false" title="整块图标靠工作区左侧，垂直居中">左侧</button>
+              <button type="button" data-pos="center" aria-pressed="true" title="整块图标在工作区水平、垂直居中">居中</button>
+              <button type="button" data-pos="right" aria-pressed="false" title="整块图标靠工作区右侧，垂直居中">右侧</button>
+            </span></span>
             <span class="ctl"><span id="gapLbl">组间距</span><span class="spacing" role="group" aria-labelledby="gapLbl">
-              <button type="button" data-gap="near" aria-pressed="true" title="每条规则首尾相接，不留空">紧凑</button>
-              <button type="button" data-gap="loose" aria-pressed="false" title="每条规则之间空出一格">留白</button>
+              <button type="button" data-gap="near" aria-pressed="true" title="相邻规则组之间不留空行">紧凑</button>
+              <button type="button" data-gap="loose" aria-pressed="false" title="相邻规则组之间空出一行">留白</button>
             </span></span>
           </div>
         </div>
@@ -696,7 +705,7 @@ button,.canvas,.rule-row,.legend-row{user-select:none}
 
       <details class="about-fold" id="aboutIntro" open>
         <summary class="about-h">软件简介<svg class="cue-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.6 6 7.8l3.2-3.2"/></svg></summary>
-        <p class="about-p">「桌序」是一款只在本机运行的 Windows 桌面整理器。它不挪走你的文件，只是按你定下的规矩，把散落的图标重新排整齐：先按类型分好先后，同一类里再按格式分段、按名称或修改时间排好。整块图标连成一片，从上往下填满一列再换下一列，像一张刚誊清的稿纸。整理前会自动记下每个图标的原位，随时可以一键还原。</p>
+        <p class="about-p">「桌序」是一款只在本机运行的 Windows 桌面整理器。它不挪走你的文件，只是按你定下的规矩，把散落的图标重新排整齐：先按类型分好先后，同一类里再按格式分段、按名称或修改时间排好。默认横排：每条规则各占一条横向的组行，组内从左往右排、放不下就向下折行；各组按规则顺序从上到下叠放，整块在桌面中间摆正，像一张刚誊清的稿纸。也可以切到竖排：每组一列竖排、各组左右并排；排序位置还能把整块切到靠左、居中或靠右。整理前会自动记下每个图标的原位，随时可以一键还原。</p>
       </details>
 
       <details class="about-fold" id="aboutGuide">
@@ -705,11 +714,11 @@ button,.canvas,.rule-row,.legend-row{user-select:none}
         <li>左侧是<b>规则清单</b>，从上往下依次匹配。每条左侧的数字是优先级，拖动它可改先后；点开一条规则，可以改组内排法（按名称 / 按修改时间），以及同一组里不同格式的细分顺序。</li>
         <li>顶部<b>「默认 / 工作 / 素材」</b>是三套场景，各自记住自己的规则顺序，点一下就能切换，预览立刻跟着变。</li>
         <li>点<b>「再加一条规则」</b>可按文件名关键词或扩展名自建规则，输入时就会试算命中哪些图标；自建规则排在最前面优先匹配，点开规则能<b>编辑条件</b>或移除。</li>
-        <li><b>右侧预览</b>按真实桌面像素等比缩小绘制。系统图标、文件夹、文档等按规则首尾相接，先竖后横，填满一列再换下一列，中间不留空。</li>
+        <li><b>右侧预览</b>按真实桌面像素等比缩小绘制。默认横排：系统图标、文件夹、文档等各自横排成一行，组内先从左往右填满一行再向下折行，各组按规则顺序从上到下叠放；右下角<b>「排列方向」</b>切到<b>竖排</b>后，每组占一列、从上往下填满一列再向右折列，各组左右并排。两种排法整块都垂直居中，<b>「排序位置」</b>可再把整块水平锚定到<b>左侧 / 居中 / 右侧</b>（默认居中），选择会随设置记住。</li>
         <li>确认预览无误，点右下角<b>「就按这样整理」</b>。整理前会自动保存当前所有图标的位置，并暂时关闭桌面的「自动排列」，图标随即按预览落位。</li>
         <li>想反悔就点左下角<b>「撤销整理」</b>，图标回到整理前的位置并恢复自动排列；即使关掉软件再打开，只要还没撤销过，仍可一键还原。</li>
         <li>左栏底部<b>「整理记录」</b>保留最近 10 次整理，每条都带日期签；点<b>「回到这里」</b>可回到那次整理之前，之后的记录会一并作废。</li>
-        <li>「整理前 / 整理后」用来对照变化；下方<b>「视图尺度」</b>可在<b>「全览」</b>（整块可见，不滚动）和<b>「放大」</b>（标签更大好认、可上下滚动）间切换。标签太小会自动隐藏文字，悬停图标即可看全名。右下角<b>「分组框」</b>开关控制是否显示分组色带与标签，<b>「紧凑 / 留白」</b>控制每条规则之间是否空出一格。</li>
+        <li>「整理前 / 整理后」用来对照变化；下方<b>「视图尺度」</b>可在<b>「全览」</b>（整块可见，不滚动）和<b>「放大」</b>（标签更大好认、可上下滚动）间切换。标签太小会自动隐藏文字，悬停图标即可看全名。右下角<b>「分组框」</b>开关控制是否显示分组色带与标签，<b>「排序位置」</b>决定整块靠左 / 居中 / 靠右，<b>「紧凑 / 留白」</b>控制相邻规则组之间是否空出一行（竖排时为空出一列）。</li>
         <li>鼠标停在左侧规则、预览中的色带或标签上，会单独高亮这条规则对应的图标，其余淡出，便于确认走向。标题栏右侧的主题胶囊可在<b>「松烟 / 青灯 / 果敢 / 跟随系统」</b>间切换。</li>
       </ol>
       </details>

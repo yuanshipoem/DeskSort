@@ -19,6 +19,8 @@ window.__MOCK_SCAN__ = {"work":{"w":2560,"h":1380},"grid":{"cw":93,"ch":125,"ox"
     } catch (e) { /* 忽略 */ }
   }
   reset();
+  // 与后端 MetricsOut.posSig / ScanOut.posSig 同语义：图标位置签名（变了 = 桌面被外部改动）
+  function posSig() { return cur.items.map(function (it) { return it.x + ',' + it.y; }).join(';'); }
   window.__mockSetDesktop = function (patch) {
     if (patch.work) cur.work = patch.work;
     if (patch.grid) cur.grid = patch.grid;
@@ -38,7 +40,7 @@ window.__MOCK_SCAN__ = {"work":{"w":2560,"h":1380},"grid":{"cw":93,"ch":125,"ox"
           default: ['sys', 'folder', 'app', 'doc', 'media', 'pack', 'other'],
           work: ['folder', 'doc', 'app', 'pack', 'sys', 'media', 'other'],
           material: ['media', 'folder', 'pack', 'app', 'doc', 'sys', 'other']
-        }, sorts: {}, gap: 'near', showZones: true, pinned: [], fit: 'focus', theme: 'system', customRules: []
+        }, sorts: {}, gap: 'near', direction: 'horizontal', position: 'center', showZones: true, pinned: [], fit: 'focus', theme: 'system', customRules: []
       }, 40);
     }
     if (cmd === 'save_config') {
@@ -46,12 +48,13 @@ window.__MOCK_SCAN__ = {"work":{"w":2560,"h":1380},"grid":{"cw":93,"ch":125,"ox"
       return delay(null, 40);
     }
     if (cmd === 'desk_metrics') {
-      return delay({ work: cur.work, grid: cur.grid, autoArrange: cur.autoArrange, snapToGrid: cur.snapToGrid, total: cur.total }, 40);
+      return delay({ work: cur.work, grid: cur.grid, autoArrange: cur.autoArrange, snapToGrid: cur.snapToGrid, total: cur.total, posSig: posSig() }, 40);
     }
     if (cmd === 'scan_desktop') {
       var out = JSON.parse(JSON.stringify(cur));
       out.undoSnapshot = snap ? snap.map(function (s) { return { index: s.index, name: s.name, x: s.x, y: s.y }; }) : null;
       out.canUndo = !!snap;
+      out.posSig = posSig();
       return delay(out, 260);
     }
     if (cmd === 'apply_layout') {
@@ -73,6 +76,20 @@ window.__MOCK_SCAN__ = {"work":{"w":2560,"h":1380},"grid":{"cw":93,"ch":125,"ox"
       hist = hist.slice(0, 10);
       saveHist();
       return delay({ applied: moved.length, mismatched: 0, moved: moved, snapshot: before, autoArrangeCleared: wasAuto }, 420);
+    }
+    if (cmd === 'reapply_layout') {
+      // 布局守护：按目标位置重新落位，不写撤销快照、不追加整理记录
+      var moves = (args && args.moves) || [];
+      var tg = cur.grid;
+      var moved = moves.map(function (m) {
+        var nx = tg.ox + Math.round((m.x - tg.ox) / tg.cw) * tg.cw;
+        var ny = tg.oy + Math.round((m.y - tg.oy) / tg.ch) * tg.ch;
+        var it = cur.items.filter(function (x) { return x.index === m.index; })[0];
+        if (it) { it.x = nx; it.y = ny; }
+        return { index: m.index, name: m.name, x: nx, y: ny };
+      });
+      cur.autoArrange = false;
+      return delay({ applied: moved.length, mismatched: 0, moved: moved, snapshot: [], autoArrangeCleared: false }, 420);
     }
     if (cmd === 'undo_layout') {
       if (!snap) return Promise.reject('没有可以撤销的整理');

@@ -10,6 +10,8 @@ pub const VERSION: u32 = 1;
 fn default_version() -> u32 { VERSION }
 fn default_scene() -> String { "default".into() }
 fn default_gap() -> String { "near".into() }
+fn default_direction() -> String { "horizontal".into() }
+fn default_position() -> String { "center".into() }
 fn default_fit() -> String { "focus".into() }
 fn default_theme() -> String { "system".into() }
 fn default_by() -> String { "name".into() }
@@ -61,6 +63,12 @@ pub struct DeskConfig {
     pub sorts: BTreeMap<String, SortCfg>,
     #[serde(default = "default_gap")]
     pub gap: String,
+    /// 排列方向：horizontal=每组一行横排（默认）| vertical=每组一列竖排。旧配置缺省为 horizontal。
+    #[serde(default = "default_direction")]
+    pub direction: String,
+    /// 排序位置（整个图标块的水平锚点）：left=靠左 | center=屏幕居中（默认）| right=靠右。旧配置缺省为 center。
+    #[serde(default = "default_position")]
+    pub position: String,
     #[serde(default = "default_true")]
     pub show_zones: bool,
     /// 预览尺度：focus=整块缩放，fill=铺满宽度
@@ -98,6 +106,8 @@ impl Default for DeskConfig {
             orders,
             sorts: BTreeMap::new(),
             gap: "near".into(),
+            direction: default_direction(),
+            position: default_position(),
             show_zones: true,
             fit: "focus".into(),
             pinned: Vec::new(),
@@ -112,6 +122,12 @@ impl DeskConfig {
     pub fn sanitize(&mut self) {
         if !matches!(self.theme.as_str(), "system" | "pine" | "lamp" | "gallant") {
             self.theme = default_theme();
+        }
+        if !matches!(self.direction.as_str(), "horizontal" | "vertical") {
+            self.direction = default_direction();
+        }
+        if !matches!(self.position.as_str(), "left" | "center" | "right") {
+            self.position = default_position();
         }
     }
 }
@@ -164,6 +180,47 @@ mod tests {
         assert_eq!(c.scene, "default");
         assert!(c.pinned.is_empty());
         assert_eq!(c.theme, "system");
+        assert_eq!(c.direction, "horizontal");
+        assert_eq!(c.position, "center");
+    }
+
+    #[test]
+    fn position_defaults_center_and_keeps_left_right() {
+        // 旧配置没有 position 字段：默认屏幕居中
+        let c: DeskConfig = serde_json::from_str(r#"{"scene":"work"}"#).unwrap();
+        assert_eq!(c.position, "center");
+        // 用户选择左侧 / 右侧：原样保留
+        let c: DeskConfig = serde_json::from_str(r#"{"position":"left"}"#).unwrap();
+        assert_eq!(c.position, "left");
+        let c: DeskConfig = serde_json::from_str(r#"{"position":"right"}"#).unwrap();
+        assert_eq!(c.position, "right");
+        // 未知值在 sanitize 时回落居中；合法值保留
+        let mut c: DeskConfig = serde_json::from_str(r#"{"position":"top"}"#).unwrap();
+        c.sanitize();
+        assert_eq!(c.position, "center");
+        let mut c: DeskConfig = serde_json::from_str(r#"{"position":"left"}"#).unwrap();
+        c.sanitize();
+        assert_eq!(c.position, "left");
+        let mut c: DeskConfig = serde_json::from_str(r#"{"position":"right"}"#).unwrap();
+        c.sanitize();
+        assert_eq!(c.position, "right");
+    }
+
+    #[test]
+    fn direction_defaults_horizontal_and_keeps_vertical() {
+        // 旧配置没有 direction 字段：默认横排
+        let c: DeskConfig = serde_json::from_str(r#"{"scene":"work"}"#).unwrap();
+        assert_eq!(c.direction, "horizontal");
+        // 用户选择竖排：原样保留
+        let c: DeskConfig = serde_json::from_str(r#"{"direction":"vertical"}"#).unwrap();
+        assert_eq!(c.direction, "vertical");
+        // 未知值在 sanitize 时回落横排
+        let mut c: DeskConfig = serde_json::from_str(r#"{"direction":"diagonal"}"#).unwrap();
+        c.sanitize();
+        assert_eq!(c.direction, "horizontal");
+        let mut c: DeskConfig = serde_json::from_str(r#"{"direction":"vertical"}"#).unwrap();
+        c.sanitize();
+        assert_eq!(c.direction, "vertical");
     }
 
     #[test]
@@ -193,6 +250,8 @@ mod tests {
         assert_eq!(c.scene, "work");
         assert_eq!(c.pinned, vec!["回收站"]);
         assert_eq!(c.gap, "near");
+        assert_eq!(c.direction, "horizontal");
+        assert_eq!(c.position, "center");
         assert_eq!(c.fit, "focus");
         assert!(c.show_zones);
         assert_eq!(c.orders["work"], vec!["media", "other"]);
